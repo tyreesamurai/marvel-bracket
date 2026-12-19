@@ -1,0 +1,90 @@
+# Manifests for the home cluster, applied by Flux from this repo.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mcu-tracker
+data:
+  # Comma-separated display names; slugs are derived (lowercase, dashes).
+  # Renaming here updates names; removing one does NOT delete its data.
+  PROFILES: "Tyree,Nikki,Daphne"
+  DATABASE_PATH: "/data/mcu.db"
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mcu-tracker-data
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mcu-tracker
+  labels: { app: mcu-tracker }
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: { app: mcu-tracker }
+  template:
+    metadata:
+      labels: { app: mcu-tracker }
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: app
+          image: mcu-tracker # set by k8s/kustomization.yaml images:
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 3000
+          envFrom:
+            - configMapRef:
+                name: mcu-tracker
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 20
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 10
+            failureThreshold: 3
+          startupProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 2
+            failureThreshold: 30
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: mcu-tracker-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mcu-tracker
+spec:
+  selector: { app: mcu-tracker }
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
